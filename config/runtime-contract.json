@@ -46,6 +46,7 @@
     },
     "load": "Refuse a higher envelope, profile or _store schema in either copy. An I/O or migration error stops loading. A missing or invalid main may recover a validated backup with recovered=true.",
     "profile": {"schema": 1, "lists": ["cards", "items", "badges", "teams", "storyList", "scenes"], "reserved": "_store"},
+    "mail": "Optional profile.mail schema 1. Each slot owns its letters, sequence, next UID and spent local codes. Empty inboxes need no migration. A claim or code redemption commits once together with the wallet. A zero expiry is permanent. Finite expiries use the settled clock high-water mark.",
     "ledger": {"path": "profile._store", "schema": 1, "lastUid": "nonnegative signed 64-bit high-water mark", "lastAction": "nonnegative sequential local action count", "receipts": "object keyed by operation, containing key, revision, params and result"},
     "migration": "Legacy v1 without _store is upgraded in memory. Convert empty object representations of items, badges, teams and storyList to lists. Retain unknown business fields. Publish on the next successful commit.",
     "save": "Login compatibility only. Compare expectedRevision and increment revision. Flush and close a same-directory pending file, then rename atomically. Only a validated main can rotate into backup.",
@@ -75,6 +76,6 @@
     "story": "Store discoveries, paid handbook rewards, growth, read flags and music order separately. Viewing a replay never pays again.",
     "guild": "Offline NPC companies only. Persist membership, contributions, attendance and per-season records. Only guild training and guild war may consume a live battle result."
   },
-  "scope": "Local accounts, multiple slots, growth, clothing, ordinary teams, explicit formations, wallet, energy, badges, seals, story collections and local guilds. The normal starting level is 3. Main story combat and recruitment are separate tasks.",
+  "scope": "Local accounts, multiple slots, growth, clothing, ordinary teams, explicit formations, wallet, energy, badges, seals, story collections, local guilds, mail, offline notices and per-slot exchange codes. The normal starting level is 3. Main story combat and recruitment are separate tasks.",
   "previousExperimentContract": "docs/research/native-host-contract-v1.json"
 }

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "as_of": "2026-12-15",
   "milestone": {
-    "summary": "成员养成、徽章、刻印、事迹与本地 NPC 探险队已接入存档。MuMu 断网实测同职介刻印、图鉴合并领奖、曲目收藏、探险队签到与演练。",
+    "summary": "成员养成、徽章、刻印、事迹与本地 NPC 探险队已接入存档。MuMu 断网实测邮件单领和全领、登录与主页公告及单机兑换码。",
     "boundary": "普通新档保留 3 级。探险队、徽章、刻印和主刻印分别需 12、15、30、40 级。实测使用独立验收档。主线战斗、正常账号升级和招募仍待接入。",
     "resource_version": "A162.D415.O170.V6",
     "package_name": "dev.fallstar.standalone"
@@ -498,6 +498,26 @@
           "url": "https://github.com/luckyking232/starfall-standalone/actions/runs/48939123774"
         }
       ]
+    },
+    {
+      "id": "mail-host", "kind": "host", "result": "verified", "date": "2026-12-15",
+      "title": "邮箱事务、原版窗口与本地公告",
+      "summary": "通过 D415 原版服务、消息往返、写盘中断、跨档和过期回归。",
+      "details": [
+        "实测全领提交中断不发奖，重送和双击只入账一次。选中的邮件过期后清除旧详情，回拨不再开放。",
+        "验证原版登录和主页公告回调、静默队列、兑换窗口和三种单机码。控件和动画由宿主替代。"
+      ],
+      "links": [{"label":"T19 测试与边界","url":"https://github.com/luckyking232/starfall-standalone/blob/test/docs/mail-notice.md"}]
+    },
+    {
+      "id": "mail-device", "kind": "device", "result": "verified", "date": "2026-12-15",
+      "title": "MuMu 断网邮箱与兑换实测",
+      "summary": "登录公告与主页公告可打开和关闭。单领后删除，再全领同类附件，核对红点及钱包。",
+      "details": [
+        "独立档中两封信的 30 和 50 欧泊合并显示为 80，另有 120 金币。领取后用 100 金币提升成员。",
+        "个人资料入口使用单机码，重试同一码没有重复入账。测试邮件不随正式新档发放。"
+      ],
+      "links": [{"label":"T19 验收记录","url":"https://github.com/luckyking232/starfall-standalone/blob/test/docs/mail-notice.md"}]
     }
   ],
   "features": [
@@ -907,6 +927,14 @@
       "boundary": "刻印 30 级、主刻印 40 级，增幅保持关闭。材料副本与商店另验。",
       "host": {"outcome":"verified","summary":"核对 120 个刻印定义、四个职介成长表、同职介成员刷新和演练属性。","records":["systems-host"]},
       "device": {"outcome":"verified","summary":"实测穿脱与替换、同职介加成、合成、打磨、冷启恢复和演练。","records":["seal-device"]}
+    },
+    {
+      "id": "GAME-09", "area": "other", "implementation": "available",
+      "title": "邮件、公告与兑换码", "summary": "存档内收信、领取附件、删除、离线公告与单机兑换。",
+      "keywords": ["T19","邮箱","邮件","公告","兑换码","礼品码"],
+      "boundary": "仅处理本机邮件和单机兑换码。各玩法的发信条件随对应系统接入。",
+      "host": {"outcome":"verified","summary":"核对原版消息、写盘中断、时间边界、切档和重送。","records":["mail-host"]},
+      "device": {"outcome":"verified","summary":"核对两个公告入口、邮件红点、领取、删除与单机兑换。","records":["mail-device"]}
     },
     {
       "id": "GAME-04",

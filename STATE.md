@@ -1,5 +1,12 @@
 # 星落单 APK 施工状态
 
+## 2026-12-15 · T19 邮件、公告与兑换码
+
+[Issue #45](https://github.com/luckyking232/starfall-standalone/issues/45) 和 [PR #47](https://github.com/luckyking232/starfall-standalone/pull/47) 接入分档邮箱与本地兑换，登录和主页公告沿用原窗口。[复测步骤及设备记录](docs/mail-notice.md)说明本地规则、事务边界和实际入口。
+
+- 断网实测单领、全领合并、已读和删除、附件红点、选中信件自然过期、三种兑换码、个人资料页即时刷新、切档和重启。样例邮件只存在于隔离档。正式新档仍是 3 级和空邮箱。
+- Windows 全量通过 529 项和 55 个子测试，两个符号链接用例在 WSL 通过。固定包内 7523 个 bundle，运行脚本 289817 字节，偏移 128。开发签名 APK 共 4195028124 字节，SHA-256 为 `45aac2c3f4a4b1bc38b96313ee8daea860a874ccfebd8a9785ad0fc5ba2b622d`。16 KiB 对齐及 v1、v2、v3 验签通过。
+
 ## 2026-12-15 · 普通编队、剧情回看和音频补验
 
 - [成员 #37](https://github.com/luckyking232/starfall-standalone/issues/37) 补齐[普通编队与成员详情联验](docs/member-systems.md#普通编队与成员详情联验)。菲尼斯换装后外观同步，穿戴徽章后攻击 309 → 363，图鉴激活后为 365，冷启后两页均为 365。组合测试增加了第 8 队在换装、图鉴激活和重启后的读取。

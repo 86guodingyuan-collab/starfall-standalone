@@ -169,8 +169,6 @@ local function buildReplies(profile, cards, fashions, dayBoundary)
     GetBattlePassInfoReq = {info = {}},
     PurchaseGetReq = {limitRecord = {}, monthCardDay = {}, monthCardReward = {}, isBought = false},
     GetTaskRefreshStampReq = {refreshStamp = {}},
-    GetAllMailsReq = {mails = {}},
-    GetAllNoticesReq = {normals = {}, drafts = {}},
   }
   for name, response in pairs(emptyReads) do
     replies[name] = function() return response end
@@ -257,7 +255,7 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
   local codes = ProtoEnum.RET_CODE
   local replies, generation, starting, skipAutoLogin = nil, 0, false, false
   local loginWorker, retryGeneration, pendingSlot, projectedRevision
-  local tick, due, purchaseDay
+  local tick, due, purchaseDay, mailDue, nextMailUid
   -- T04: every day boundary in this runtime comes from the same calendar.
   local clock = shared and shared.clock
   local function currentTime()
@@ -268,9 +266,9 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
     return refreshBoundary(timestamp)
   end
 
-  local function warn(reason)
+  local function warn(reason, message)
     trace(reason)
-    FloatTipsUtil.ShowWarnTips("单机版暂不可用：" .. reason)
+    FloatTipsUtil.ShowWarnTips(message or ("单机版暂不可用：" .. reason))
   end
 
   local function discardAttempt()
@@ -342,7 +340,11 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
     if shared and shared.seals and not pcall(shared.seals.rejected, name, menu and menu.slots.session) then
       trace("seal-refresh-error " .. tostring(name))
     end
-    warn(tostring(name) .. " (" .. reason .. ")")
+    -- The small mail/code toast clips the actionable part after a long
+    -- protocol name. Retain the full context in the local diagnostic log.
+    local short = name == "UseExchangeCodeReq" or name == "DeleteMailReq"
+        or name == "FetchMailAttachmentReq" or name == "MarkMailReadReq"
+    warn(tostring(name) .. " (" .. reason .. ")", short and reason)
     if onError then onError(code) end
   end
 
@@ -381,6 +383,11 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
     if shared then
       due = shared.energy.deadline(snapshot.profile, shared.clock)
       purchaseDay = snapshot.profile.actor.energy.buyDay
+      if shared.mail then
+        mailDue = shared.mail.deadline(snapshot.profile)
+        nextMailUid = snapshot.profile.mail and snapshot.profile.mail.nextUid or 1
+        due = math.min(due, mailDue)
+      end
     end
     projectedRevision = snapshot.revision
     return cards, fashions
@@ -395,6 +402,7 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
   -- The original purchase and exchange handlers read ActorData immediately.
   -- Send the committed item changes before delivering either success response.
   local function publish(saved, name)
+    local previousExpiry, previousUid = mailDue, nextMailUid
     local cards, fashions = project(saved)
     local change = shared.items.delta(ActorData.GetItems(), saved.profile.items)
     if change then
@@ -406,6 +414,11 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
     end
     if shared.seals then shared.seals.publish(saved.profile, name, change) end
     if shared.growth then shared.growth.sync(saved, cards, fashions, shared, push) end
+    -- A producer can send mail in its own transaction. Also evict expired
+    -- entries from the client cache when the shared timer reaches a deadline.
+    if shared.mail and (previousUid ~= nextMailUid or previousExpiry <= saved.profile.clock.seen) then
+      shared.mail.refresh(replies, saved.profile.clock.seen, push)
+    end
   end
 
   local function advance(session, now)
@@ -469,6 +482,16 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
     ITEM_UID_EXHAUSTED = "物品编号已达上限",
     ITEM_OVERFLOW = "物品数量超出上限",
     ENERGY_OVERFLOW = "补充后将超出理性存储上限",
+    MAIL_NOT_EXIST = "邮件不存在",
+    MAIL_EXPIRED = "邮件已过期",
+    MAIL_ALREADY_FETCHED = "附件已领取",
+    MAIL_NO_ATTACHMENT = "这封邮件没有附件",
+    MAIL_NOT_FETCHED = "请先领取附件",
+    MAIL_CANNOT_DELETE = "这封邮件不能删除",
+    MAIL_UID_EXHAUSTED = "邮件编号已达上限",
+    INVALID_MAIL = "邮件数据不合法",
+    EXCHANGE_CODE_INVALID = "兑换码无效",
+    EXCHANGE_CODE_USED = "兑换码已使用",
     INVALID_GROWTH = "请检查成员等级、消耗与开放条件",
     MEMBER_CAP = "已达当前阶段上限",
     INVALID_SKILL = "技能未解锁或已达上限",
@@ -778,7 +801,6 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
   net.Connect = startLogin
   LoginMgr.ConnectLoginServer = startLogin
   LoginMgr.ConnectSDKAuth = startLogin
-  LoginMgr.GetLandNotice = function() warn("单机版无在线公告") end
   LoginMgr.Register = function() warn("单机版已内置本地账号") end
   LoginMgr.OpenBugReport = function() warn("单机版无在线反馈服务") end
   LoginMgr.OpenUserCenter = function() warn("单机版无在线用户中心") end
@@ -794,6 +816,8 @@ function Bootstrap.install(store, trace, menu, json, modules, shared)
       startLogin()
     end
   end
+  if shared and shared.mail then shared.mail.install(trace) end
+  if shared and shared.notices then shared.notices.install(trace) end
   trace("installed")
 end
 
