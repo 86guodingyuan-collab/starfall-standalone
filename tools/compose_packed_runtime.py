@@ -88,7 +88,10 @@ local ok, failure = xpcall(function()
     return Store.new(root, json, seed, mkdir, validate, Bootstrap.migrateLegacy, id)
   end
   local slots = Slots.new(factory)
-  local shared = {items=Items, wallet=Wallet, energy=Energy, clock=Clock.new(),
+  local clock = Clock.new()
+  -- T04: one calendar shared by every system: the instance answers "what time
+  -- is it" and the module turns that single reading into the period keys.
+  local shared = {items=Items, wallet=Wallet, energy=Energy, clock=clock, clockModule=Clock,
     limits={[Energy.ENERGY_ITEM]=Energy.overflow}}
   Bootstrap.install(factory(1), trace, Menu.new(slots, View, trace), json, {Members, Teams, Wallet, Energy}, shared)
 end, debug.traceback)
