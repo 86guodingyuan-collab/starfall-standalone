@@ -73,6 +73,8 @@ python -m tools.build_packed --build --runtime-source-file .local/packed-build/s
 
 ## 协作与验收
 
+- 查对话编号、词条和剧情分支时，按[剧情文本复验](docs/story-text.md)从固定资源生成本地索引。
+
 - 本次仓库改名、资源上传、干净克隆构建和远端门禁的结果见 [协作工程迁移与复现验收](docs/repository-migration-acceptance.md)。
 - 两仓库的固定输入、还原命令和验收记录见[底包分仓验收](docs/base-program-migration-acceptance.md)。旧标签及对应的 Windows、WSL 和 MuMu 结果见[目录化接入验收](docs/directory-base-acceptance.md)。公开的[复刻进度页](https://luckyking232.github.io/starfall-standalone/)分别记录实现、本地检查和设备证据。
 - 从 `test` 创建临时分支，经 PR 合入 `test`。验证后再从 `test` 提 PR 到 `main`。操作和功能验收要求见 [协作手册](docs/collaboration.md)。
