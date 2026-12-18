@@ -61,6 +61,13 @@ BaseActivityAgreement BaseActivityAgreementReward BaseActivityPayWeek
 BaseBattlePass BaseBattlePassport BaseBattlePassLevel BaseBattlePassReward
 BaseActivity BaseGacha BaseGachaMode BaseGachaBottomPool BaseGachaBottomUp
 BaseActivityVitGet
+BaseManorMap BaseManorGrid BaseManorLevelUp BaseManorEvent BaseManorReward
+BaseDispatchTeam BaseDispatchLevel BaseDispatchReward BaseSealOnHookLevel
+BaseStageChallenge BaseStageScore BaseStorySimple
+BaseRogueTheme BaseRogueLevel BaseRogueTalent BaseRogueNode BaseRogueChapter BaseRogueDifficulty
+BaseRogueTreasure BaseRogueTreasureDrop BaseRogueNodeReward BaseRoguePool BaseRogueEvent
+BaseRogueScore BaseRogueEndingPool BaseRogueTrends BaseRogueCardAttribEnhance BaseRogueHoly
+BaseActivityStageConfig BaseActivityShopGrid BaseActivityShop BaseActivityStageGame
 BaseActivityCheckIn BaseActivityCarnival BaseActivityCarnivalTarget BaseGuideProcess BaseGuideStep BaseGuideCaption
 """.split() + [f"BaseMonsterPart{part}" for part in (*range(505, 626, 5), *range(1005, 1201, 5))]
 SHA256 = re.compile(r"[0-9a-f]{64}")

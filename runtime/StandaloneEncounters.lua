@@ -1060,6 +1060,13 @@ local function bindBattles(replies,p,e,write,shared)
     incoming=req
     local response,reason,done,saved=finish(key,ctx)
     incoming=nil
+    if req.sceneType==7 and response and response.win and saved and not saved.replayed and shared.trials then
+      local completed=done
+      done=function()
+        if completed then completed() end
+        shared.trials.watchVictory(ctx.session,response)
+      end
+    end
     return response,reason,done,saved
   end
   replies.GetBattleRecordReq=function(req,ctx)

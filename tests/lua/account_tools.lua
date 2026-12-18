@@ -125,13 +125,17 @@ package.loaded.ActorInfoWindow=window
 local slots={active=2,workshop=GM,session={isCurrent=function()return true end},
   rotationView=function()return E.rotation.view(p,shared,now) end}
 local v=require("StandaloneSaveView")
+v.books={{"章节","[]"}}
 v.bindHome(function()end,function(t)assert(not t:find("error"),t) end,slots)
 ui.attach()
 window.UpdateTipsList()
 window.UpdateTipsList()
 assert(#curSettingList==6 and list.height>400)
 for i=4,6 do
-  curSettingList[i].clickFunc()
+  local button={onClick={Set=function(self,f) self.handler=f end}}
+  window.UpdateSetTips(button,curSettingList[i])
+  assert(button.title==curSettingList[i].name)
+  button.onClick.handler()
   assert(ui.get("local-workshop"))
   if i==4 then assert(ui.get("gm-query") and ui.get("gm-count")) end
   v.close()
