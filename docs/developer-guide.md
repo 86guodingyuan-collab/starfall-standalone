@@ -20,7 +20,7 @@
 | 应用身份 | `dev.fallstar.standalone`，桌面名称「星落单机版」 |
 | 当前功能 | 本地账号、原版主页、成员列表、初始角色详情及返回／主页／快捷菜单 |
 
-新账号为 UID 10001「单机玩家」，账号 3 级、初始角色 1 级。战斗、抽卡、完整养成等仍待开发。上表的 APK 身份用于比较分仓构建与前序验收产物，实际验证范围见[分仓验收记录](base-program-migration-acceptance.md)。
+新账号为 UID 10001「单机玩家」，账号和初始成员均为 1 级。进度与收益见[旅程与团队成长](mainline.md)。上表的 APK 身份用于比较分仓构建与前序验收产物，实际验证范围见[分仓验收记录](base-program-migration-acceptance.md)。
 
 已签名的 `0e499a…` 在分仓前的目录化验收中完成 MuMu 断网首次准备、主页／成员／初始详情、原导航实点、断网冷启与业务档案核对。其源码、资源和设备范围见[目录化接入验收](directory-base-acceptance.md)，更早的设备记录见[原主页验收](standalone-home-acceptance.md)。自己生成的新签名包，应按第 8 节记录自己的设备结果。
 
@@ -124,7 +124,7 @@ if ($LASTEXITCODE) { throw 'resource preparation failed' }
 Get-FileHash -Algorithm SHA256 '.local/inputs/mumu-official-2.0.0-build23.apk'
 ```
 
-准备工具对照固定身份校验主底包清单和 schema 3 资源清单，逐项验证两侧文件、冻结输入及原目录映射。工具从两边真实文件重建官方 APK，通过整包 SHA-256 校验后才原子发布缓存，同时从冻结资源生成 43 份回归使用的原版 Lua／配置参考。复用正确底包缓存前仍会校验两侧输入。
+准备工具对照固定身份校验主底包清单和 schema 3 资源清单，逐项验证两侧文件、冻结输入及原目录映射。工具从两边真实文件重建官方 APK，通过整包 SHA-256 校验后才原子发布缓存，同时从冻结资源提取回归测试所需的原版 Lua 模块和配置表。复用正确底包缓存前仍会校验两侧输入。若清理过 `.local/inputs` 或 `.local/reference`，同步子模块后重新运行本节命令即可恢复。
 
 | 结果 | 位置 |
 | --- | --- |
@@ -137,6 +137,17 @@ Get-FileHash -Algorithm SHA256 '.local/inputs/mumu-official-2.0.0-build23.apk'
 底包 SHA-256 应与第 1 节一致。命令失败时先检查主仓库与子模块版本、两侧文件是否缺失或损坏，以及重压缩环境是否兼容。默认路径已把输入和输出分开。仅还原官方 APK、指定输入位置或排查输出路径时，见[构建手册](build.md#2-获取和校验固定输入)。
 
 此步骤准备的是**电脑上的构建输入**。设备安装最终 APK 后，首次启动的资源准备由 APK 自身完成，不需要手工向模拟器拷贝 AB。
+
+### 核对参考文件数量
+
+在仓库根目录用第 4 节的 `$python` 读取[资源准备脚本](../tools/prepare_resources.py)的两份清单。下列命令只统计名称，无需下载资源。输出依次为客户端模块数、配置表数和合并去重后的预期文件数。
+
+```powershell
+& $python -c "from tools.prepare_resources import LUA_CONSUMERS as c, LUA_TABLES as t; print(len(c), len(t), len(set(c) | set(t)))"
+if ($LASTEXITCODE) { throw 'reference count failed' }
+```
+
+`tools.prepare_resources` 成功后，输出末行 `Original Lua references: … (N files)` 中的 `N` 应与第三个数一致。直接统计 `.local/reference/` 中的文件可能会把旧版本遗留的文件也算进去。
 
 ## 6. 运行回归并生成未签名 APK
 
@@ -318,6 +329,8 @@ git remote -v
 | --- | --- |
 | `runtime/StandaloneBootstrap.lua` | 本地账号、原界面消费者及请求处理的主要运行逻辑 |
 | `runtime/PackedStore.lua`、`runtime/StandaloneJson.lua` | 存档、持久化与数据编码 |
+| `runtime/StandaloneWallet.lua`、`runtime/StandaloneItems.lua` | [统一扣发、物品实例和原版缓存同步](wallet-energy.md) |
+| `runtime/StandaloneClock.lua`、`runtime/StandaloneEnergy.lua` | 本地时钟、理性恢复和购买，也可作为接入钱包的示例 |
 | `config/local-seed.json` | 新账号初始状态；已有存档不会靠改 seed 自动重置 |
 | `tools/compose_packed_runtime.py`、`tools/build_packed.py` | 正式运行层组合及打包入口 |
 | `tests/` | Python、Lua、原版消费者、资源及打包回归 |
@@ -329,6 +342,8 @@ git remote -v
 每个功能 PR 都写清入口、原版行为依据、共享状态和受影响界面，并验证成功、失败、中断及重启后的结果。例如抽卡功能的完成链应覆盖：
 
 **抽卡结果 → 卡牌归属写入 → 成员页出现角色卡 → 详情可见 → 退出重进仍保留**。
+
+凡是消耗物品或发放堆叠物的玩法，在当前档的同一笔事务里调用 `shared.wallet.apply`。以招募为例，扣券或扣欧泊、发放物品、成员入队前的持有记录、保底和抽取结果都要一起保存。任一步失败都返回错误。同一操作重试时读取回执，不能重新扣费或随机。接入示例及失败用例见[钱包接入说明](wallet-energy.md#给接入新玩法的开发者)。
 
 还应验证扣费或请求失败时状态保持一致、重复操作的行为，以及返回／主页导航。单个接口返回成功只完成了链中的一环。界面改动附可复现的实点轨迹或截图，说明与原版配置、消费者或视频片段的对应关系。
 
