@@ -415,7 +415,7 @@ local function recommendations(v)
   end
   local month = config("BasePayProduct", MONTH_CARD)
   if v.shared.marketView then
-    local ok, reason = pcall(v.shared.marketView.prepare, v.shared.trace)
+    local ok, reason = pcall(v.shared.marketView.prepare, v.shared.trace, v.shared)
     if not ok then v.shared.trace("market-prepare-error "..tostring(reason)) end
   end
   if available(v, month) then
