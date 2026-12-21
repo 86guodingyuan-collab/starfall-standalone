@@ -229,6 +229,8 @@ local function settle(draft, allocate, shared, now)
   end
   if shared.depths then shared.depths.settle(draft,shared.clock,now) end
   if shared.activities then shared.activities.settle(draft,shared.clock,now) end
+  if shared.activityStage then shared.activityStage.settle(draft,shared,now) end
+  if shared.passport and shared.passport.settle then shared.passport.settle(draft,shared,now) end
   if shared.guild then shared.guild.settle(draft, now) end
   if shared.encounters then shared.encounters.settle(draft,shared,now) end
   if shared.player then shared.player.settle(draft, shared, now) end
@@ -243,7 +245,7 @@ end
 -- including when two requests were queued before the first one committed.
 function Bootstrap.bind(replies, snapshot, json, modules, shared)
   local function write(name, apply, after, projectResult)
-    replies[name] = function(request, context)
+    local handler = function(request, context)
       if not context.session or not integer(context.sequence, 0) then return nil, "SESSION_CLOSED" end
       local key = table.concat({name, snapshot.session, context.sequence}, ":")
       local saved, reason = context.session:transact(key, request, function(draft, allocate)
@@ -264,6 +266,8 @@ function Bootstrap.bind(replies, snapshot, json, modules, shared)
       end
       return result, nil, after and function() after(saved.profile, request, saved) end, saved
     end
+    replies[name] = handler
+    return handler
   end
   -- Several member and badge screens persist their own sorting/hint
   -- preferences through this existing account call. Only the owning slot
@@ -307,6 +311,7 @@ function Bootstrap.bind(replies, snapshot, json, modules, shared)
 end
 
 function Bootstrap.install(store, trace, menu, json, modules, shared)
+  if shared and shared.localization then shared.localization.install(trace) end
   local net, pb = require("Net"), require("pb")
   if net.standalone then return end
   -- Build 23 names both sides CheckItemEnoughReq in the generated lookup
@@ -582,7 +587,8 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
       RedDotMgr.UpdateNode(RED_DOT_DATA_TYPE.TASK)
     end
     if shared.passport and not saved.replayed and (name == "DoGachaReq" or name == "DoActGachaReq"
-        or name == "CommonTaskRewardReq" or firstClear or material) then
+        or name == "CommonTaskRewardReq" or firstClear or material or name == "ActivityPlayMiniGameReq"
+        or (battle and battle.refreshFestival)) then
       shared.passport.refresh(replies, saved.profile.clock.seen, push)
     end
     -- A producer can send mail in its own transaction. Also evict expired
@@ -615,11 +621,16 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
   if menu and shared and shared.encounters and shared.encounters.rotation then
     local rot=shared.encounters.rotation
     local slots=menu.slots
+    local function rotationView(p,now)
+      local view=rot.view(p,shared,now)
+      if shared.towers then view.fault=shared.towers.rotationView(p,shared,now) end
+      return view
+    end
     function slots.rotationView(expected)
       if not expected or expected~=slots.session or not expected:isCurrent() or starting then return nil,"SESSION_CLOSED" end
       local snapshot,code=expected:read()
       if not snapshot then return nil,code end
-      return rot.view(snapshot.profile,shared,currentTime())
+      return rotationView(snapshot.profile,currentTime())
     end
     function slots.changeRotation(expected,kind,id)
       if not expected or expected~=slots.session or not expected:isCurrent() or starting then
@@ -629,6 +640,11 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
       local saved,code=expected:transact(nil,{kind="bossRotation",mode=kind,id=id},function(draft,allocate)
         local ok,reason=settle(draft,allocate,shared,now)
         if not ok then return nil,reason end
+        if kind=="fault" and shared.towers then
+          local battle=expected.mainBattle
+          if battle and battle.init.sceneType==10 then return nil,"IN_BATTLE" end
+          return shared.towers.choose(draft,id)
+        end
         local active=draft.encounters.active
         local war=draft.guild and draft.guild.activeBattle
         if (active and expected.encounterSeq==active.init.seqId and
@@ -637,12 +653,17 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
         return rot.change(draft,shared,now,kind,id)
       end)
       if not saved then return nil,code end
-      if kind=="war" then expected.guildPrepare=nil
+      if kind=="fault" then
+        if expected.towerPeriod then expected.prepareStage,expected.prepareMap=nil,nil end
+        expected.towerPeriod,expected.towerResets=nil,nil
+      elseif kind=="war" then expected.guildPrepare=nil
       else expected.encounterPrepare=nil end
       local ok,why=pcall(function()
         publish(saved,"LocalBossRotation")
         local ctx={now=now}
-        if kind=="world" and WorldBossData then
+        if kind=="fault" and TimeLimitedTowerData then
+          push("GetLimitChallengeInfoRsp",replies.GetLimitChallengeInfoReq({},ctx))
+        elseif kind=="world" and WorldBossData then
           push("GetWorldBossAllInfoRsp",replies.GetWorldBossAllInfoReq({},ctx))
           push("GetWorldBossRankRsp",replies.GetWorldBossRankReq({startIndex=0},ctx))
         elseif kind=="raid" and RaidBossData and saved.profile.actor.level>=20 then
@@ -652,7 +673,7 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
         end
       end)
       if not ok then trace("boss-refresh "..tostring(why)) end
-      return rot.view(saved.profile,shared,now)
+      return rotationView(saved.profile,now)
     end
   end
 
@@ -687,6 +708,42 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
     end
     return true
   end
+
+  -- Programmatic overlays (the passport picker) commit through the same
+  -- transaction path as wire requests even though the name has no protocol
+  -- command. Only the local UI calls this, never Net.Send.
+  local localSequence = 0
+  local function localRequest(name, request)
+    local session = menu and menu.slots.session
+    if starting or not session then return nil, "SESSION_CLOSED" end
+    local current = generation
+    if projectedRevision ~= session:revision() then
+      local latest, reason = session:read()
+      if not latest then return nil, reason end
+      project(latest)
+    end
+    local now = currentTime()
+    local settled, failure = advance(session, now)
+    if not settled then return nil, failure end
+    if current ~= generation or session ~= menu.slots.session then return nil, "SESSION_CLOSED" end
+    local handler = replies and replies[name]
+    if not handler then return nil, "RC_NO_MSG_HANDLER" end
+    localSequence = localSequence + 1
+    local result, reason, after, saved = handler(request or {},
+      {session=session, sequence=localSequence, now=now})
+    if result == nil then return nil, reason end
+    if saved and not pcall(publish, saved, name) then
+      trace("refresh-error " .. name)
+      return nil, "REFRESH_ERROR"
+    end
+    if after and not pcall(after) then trace("refresh-error " .. name) end
+    if name == "PassportSelectPhase" and shared and shared.passport and shared.passport.announce then
+      local ok, err = pcall(shared.passport.announce, replies, now, push)
+      if not ok then trace("passport-announce-error " .. tostring(err)) end
+    end
+    return result
+  end
+  if shared then shared.localRequest = localRequest end
 
   if shared then
     local lastCheck
@@ -788,6 +845,7 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
     PASSPORT_LIMIT = "已达到本期等级或本周名望上限",
     PASSPORT_LOCKED = "当前凭证尚未解锁或已购买",
     PASSPORT_EMPTY = "暂无可领取的奖励",
+    INVALID_PASSPORT_PHASE = "请选择有效的凭证期次",
     PURCHASE_LOCKED = "未满足购买或领取条件",
     PURCHASE_LIMIT = "已达购买上限",
     PURCHASE_CLAIMED = "当前没有可领取的奖励",
@@ -968,6 +1026,11 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
       if not active() then return end
       dispatch(responseId, responseName, envelope, current)
       if after and active() and not pcall(after) then trace("refresh-error " .. name) end
+      if shared and shared.activityStage and shared.activityStage.afterDispatch and active() then
+        if not pcall(shared.activityStage.afterDispatch, committed, name, push, replies) then
+          trace("refresh-error activity " .. name)
+        end
+      end
     end):setIgnoreTimeScale(true)
   end
 
@@ -1167,7 +1230,14 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
   if shared and shared.mail then shared.mail.install(trace) end
   if shared and shared.notices then shared.notices.install(trace) end
   if shared and shared.passport then shared.passport.install(trace, shared) end
+  if shared and shared.marketView and shared.marketView.install then
+    local ok, failure = pcall(shared.marketView.install, shared, trace)
+    if not ok then trace("market-install-error " .. tostring(failure)) end
+  end
   if shared and shared.story and shared.story.install then shared.story.install(trace) end
+  if shared and shared.activityStage and shared.activityStage.installClient then
+    shared.activityStage.installClient(trace)
+  end
   trace("installed")
 end
 

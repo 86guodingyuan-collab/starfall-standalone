@@ -1,73 +1,10 @@
--- A programmatic FairyGUI overlay. No extra resource packages or network UI.
 local View = {}
 local layer
-local ink, surface, line = 0x101B2C, 0x19293E, 0x38485C
-local ivory, muted, gold, danger = 0xF3F2EA, 0xB3C3D5, 0xF0D095, 0xFFAAA5
+local UI = require("StandaloneTheme")
+local ink, line, ivory, muted, gold, danger = UI.ink, UI.line, UI.ivory, UI.muted, UI.gold, UI.danger
+local place, container, block, text, button = UI.place, UI.container, UI.block, UI.text, UI.button
 local W, H = 984, 584
-
-local function color(hex, opacity)
-  return CS.UnityEngine.Color((hex // 65536) / 255, (hex // 256 % 256) / 255, (hex % 256) / 255, opacity or 1)
-end
-
-local function place(parent, item, x, y, w, h)
-  item:SetSize(w, h)
-  item:SetXY(x, y)
-  parent:AddChild(item)
-  return item
-end
-
-local function container(parent, name, x, y, w, h)
-  local item = CS.FairyGUI.GComponent()
-  item.name, item.opaque = name, true
-  return place(parent, item, x, y, w, h)
-end
-
-local function block(parent, x, y, w, h, shade, opacity)
-  local gui = CS.FairyGUI
-  local item = gui.UIObjectFactory.NewObject(gui.ObjectType.Graph)
-  local tint = color(shade, opacity)
-  item.touchable = false
-  item:DrawRect(w, h, 0, tint, tint)
-  return place(parent, item, x, y, w, h)
-end
-
-local function text(parent, value, x, y, w, h, size, shade, align, editable)
-  local gui = CS.FairyGUI
-  local kind = editable and gui.ObjectType.InputText or gui.ObjectType.Text
-  local item = gui.UIObjectFactory.NewObject(kind)
-  item.autoSize = gui.AutoSizeType.None
-  item.align = gui.AlignType[align or "Left"]
-  item.verticalAlign = gui.VertAlignType.Middle
-  local format = item.textFormat
-  format.font, format.size = "SOURCEHANSANSSC-NORMAL-2", size
-  item.textFormat = format
-  item.color = color(shade)
-  item.touchable = editable == true
-  if editable then
-    item.name, item.maxLength = "label-input", 12
-    item.inputTextField.textField.singleLine = true
-  else
-    item.singleLine = true
-  end
-  item.text = tostring(value)
-  return place(parent, item, x, y, w, h)
-end
-
-local function button(parent, name, title, x, y, w, h, click, style)
-  local item = container(parent, name, x, y, w, h)
-  local accent = style == "primary" and gold or style == "danger" and danger or ivory
-  local filled = style == "primary" or style == "destructive"
-  block(item, 0, 0, w, h, filled and (style == "primary" and gold or danger) or line)
-  if not filled then block(item, 1, 1, w - 2, h - 2, surface) end
-  text(item, title, 4, 0, w - 8, h, h >= 54 and 23 or 19, filled and ink or accent, "Center")
-  item.onClick:Set(function() click(name) end)
-  return item
-end
-
-local function diamond(parent, x, y, size, shade)
-  local mark = block(parent, x, y, size, size, shade)
-  mark.rotation = 45
-end
+local SW, SH = 1096, 620
 
 local function stamp(value)
   if math.type(value) ~= "integer" or value <= 0 then return "尚未进入" end
@@ -85,6 +22,10 @@ local function status(row)
 end
 
 local dialogs = {
+  ["file-wait"] = {"存档文件", "请在系统文件选择器中选择文件或保存位置。"},
+  ["file-load"] = {"确认导入文件", "将创建一份独立存档，保留所有现有存档。", "新建并导入"},
+  preset = {"创建满配测试档", "独立新建一份测试进度，不会覆盖已有存档。", "创建"},
+  import = {"确认导入", "将另存为新档，已有进度保持不变。", "新建并导入"},
   create = {"新建存档", "请输入存档名，留空使用默认名称", "新建"},
   rename = {"重命名存档", "仅修改存档名称，最多 12 个字符", "保存"},
   delete = {"删除存档", "移入回收站后，仍可恢复这份存档。", "移入回收站"},
@@ -98,19 +39,42 @@ local dialogs = {
 local function dialog(panel, state, send)
   local op, row = state.dialog, state.row
   local copy = dialogs[op]
-  local shade = container(panel, "confirmation", 0, 0, W, H)
-  block(shade, 0, 0, W, H, 0x060D17, .78)
-  local card = container(shade, "dialog", 202, 132, 580, 320)
-  block(card, 0, 0, 580, 320, line)
-  block(card, 1, 1, 578, 318, ink)
-  block(card, 0, 0, 580, 3, op == "purge" and danger or gold)
-  text(card, copy[1], 36, 23, 508, 50, 30, ivory)
+  local shade = container(panel, "confirmation", 0, 0, SW, SH)
+  block(shade, 0, 0, SW, SH, 0x030304, .79)
+  local card = container(shade, "dialog", (SW-580)/2, (SH-320)/2, 580, 320)
+  UI.panel(card,580,320)
+  UI.heading(card,26,26,312)
+  text(card, copy[1], 46, 20, 488, 50, 30, op=="purge" and danger or ivory)
   text(card, copy[2], 36, 76, 508, 40, 20, muted)
   local input
   if op == "create" or op == "rename" then
-    block(card, 36, 138, 508, 62, surface)
+    block(card, 36, 138, 508, 62, 0x09090B, .72)
+    UI.art(card,"v3tgrmdn",36,138,508,62,.6)
     block(card, 36, 198, 508, 2, gold)
     input = text(card, op == "rename" and row.name or "", 50, 141, 478, 55, 24, ivory, "Left", true)
+  elseif op == "file-wait" then
+    text(card,"请只使用自己的存档文件。",36,133,508,64,20,gold)
+    button(card,"cancel","取消",170,230,240,56,send)
+    return
+  elseif op == "file-load" then
+    local p=state.preview.profile
+    text(card,("%s    Lv.%d"):format(state.preview.slotName,p.actor.level),36,120,508,38,22,gold)
+    text(card,("成员 %d   物品 %d   徽章 %d"):format(#p.cards,#p.items,#p.badges),36,166,508,38,18,ivory)
+  elseif op == "import" then
+    local p=state.preview
+    text(card, ("%s    Lv.%d"):format(p.actor.name,p.actor.level),36,120,508,38,22,gold)
+    text(card, ("成员 %d   物品 %d   徽章 %d   主线 %d 关"):format(#p.cards,#p.items,#p.badges,p.scenes[1].totalPassed),
+      36,166,508,38,18,ivory)
+    if p.importReserve then
+      local jobs=0
+      for _ in pairs(p.importReserve.sealAmplification) do jobs=jobs+1 end
+      local details={}
+      if #p.importReserve.items>0 then details[#details+1]=#p.importReserve.items.." 项物品" end
+      if jobs>0 then details[#details+1]=jobs.." 个职介的刻印增幅" end
+      text(card,table.concat(details,"、").."将保留，暂不生效",36,198,508,26,15,gold)
+    end
+  elseif op == "preset" then
+    text(card, "全流程  /  全员满级满技能  /  不穿徽章", 36, 133, 508, 64, 22, gold)
   elseif op ~= "quit" and op ~= "logout" then
     text(card, ("%02d    %s"):format(row.id, row.name), 36, 133, 508, 64, 25, gold)
   end
@@ -126,50 +90,55 @@ local function list(panel, state, send)
     local row = state.items[start + offset]
     if not row then break end
     local selected = row == state.row
-    local entry = container(panel, "slot-" .. row.id, 38, 119 + (offset - 1) * 102, 468, 92)
-    block(entry, 0, 0, 468, 92, selected and 0x30435A or surface)
-    if selected then block(entry, 0, 0, 4, 92, gold) end
-    text(entry, ("%02d"):format(row.id), 12, 0, 72, 92, 27, selected and gold or muted, "Center")
-    block(entry, 86, 22, 1, 48, selected and gold or line, .72)
-    text(entry, row.name, 104, 9, 276, 40, 22, ivory)
-    text(entry, status(row), 104, 48, 270, 31, 17, row.error and danger or muted)
+    local entry = container(panel, "slot-" .. row.id, 44, 116 + (offset - 1) * 110, 496, 98)
+    UI.row(entry,496,98,selected)
+    UI.art(entry, "v3tgrmdo", 16, 13, 72, 72, .55)
+    text(entry, ("%02d"):format(row.id), 12, 0, 80, 98, 34, selected and UI.accent or muted, "Center")
+    block(entry, 100, 24, 1, 50, selected and gold or line, .78)
+    text(entry, row.name, 118, 9, 279, 43, 24, selected and UI.accent or ivory)
+    text(entry, status(row), 119, 52, 279, 31, 17, row.error and danger or muted)
     local badge = row.id == state.active and "当前" or row.level and ("Lv." .. row.level) or ""
-    text(entry, badge, 369, 10, 81, 38, 18, gold, "Right")
+    text(entry, badge, 399, 14, 77, 36, 18, gold, "Right")
+    if selected then UI.art(entry,"xzk6nrmi8",448,55,26,26) end
     entry.onClick:Set(function() send("select", row) end)
   end
   if state.pages > 1 then
-    if state.page > 1 then button(panel, "prev", "上一页", 38, 429, 118, 44, send) end
-    text(panel, state.page .. "  /  " .. state.pages, 156, 429, 232, 44, 19, muted, "Center")
-    if state.page < state.pages then button(panel, "next", "下一页", 388, 429, 118, 44, send) end
+    if state.page > 1 then button(panel, "prev", "上一页", 44, 450, 118, 46, send) end
+    text(panel, ("%02d    /    %02d"):format(state.page,state.pages), 164, 450, 256, 46, 20, muted, "Center")
+    if state.page < state.pages then button(panel, "next", "下一页", 422, 450, 118, 46, send) end
   end
 end
 
 local function detail(panel, state, send)
   local row = state.row
-  block(panel, 534, 119, 1, 351, line)
-  text(panel, "存档信息", 570, 114, 360, 36, 18, gold)
-  text(panel, row.name, 570, 155, 380, 53, 28, ivory)
+  block(panel, 573, 116, 1, 380, line, .64)
+  UI.art(panel, state.bin and "nbugdp" or "o09y9f", 605, 102, 104, 104, 1, "rsupm7zx")
+  text(panel, ("档案  /  %02d"):format(row.id), 722, 109, 312, 32, 17, gold)
+  text(panel, row.name, 720, 139, 331, 53, 29, ivory)
   local details = {
-    {"账号等级", row.level and ("Lv." .. row.level) or "—"},
+    {"团队等级", row.level and ("Lv." .. row.level) or "—"},
     {"成员数量", row.members and tostring(row.members) or "—"},
     {"创建时间", stamp(row.created)},
     {"上次进入", status(row)},
   }
   for i, pair in ipairs(details) do
-    local y = 220 + (i - 1) * 44
-    text(panel, pair[1], 571, y, 110, 40, 18, muted)
-    text(panel, pair[2], 683, y, 262, 40, 19, ivory, "Right")
+    local y = 215 + (i - 1) * 49
+    block(panel, 616, y, 431, 1, line, .56)
+    text(panel, pair[1], 618, y, 115, 47, 18, muted)
+    text(panel, pair[2], 738, y, 307, 47, 20, i<=2 and gold or ivory, "Right")
   end
   if state.bin and (not row.error or row.error == "STORAGE_INVALID_PROFILE") then
-    if not row.purging then button(panel, "restore", "恢复存档", 572, 421, 171, 49, send) end
-    button(panel, "purge", "永久删除", 765, 421, 180, 49, send, "danger")
+    if not row.purging then button(panel, "restore", "恢复存档", 614, 445, 209, 52, send, "primary") end
+    button(panel, "purge", "永久删除", 839, 445, 209, 52, send, "danger")
   elseif not state.bin then
-    if not row.error and not row.recovered then button(panel, "rename", "重命名", 572, 421, 171, 49, send) end
-    if row.id ~= state.active and (not row.error or row.error == "STORAGE_INVALID_PROFILE") then
-      button(panel, "delete", "删除", 765, 421, 180, 49, send, "danger")
-    end
+    local portable = state.files and not row.error and not row.recovered
+    local canDelete = row.id ~= state.active and (not row.error or row.error == "STORAGE_INVALID_PROFILE")
+    local width = portable and canDelete and 134 or 208
+    if not row.error and not row.recovered then button(panel,"rename","重命名",614,445,width,50,send) end
+    if portable then button(panel,"file-export","导出文件",canDelete and 764 or 840,445,width,50,send) end
+    if canDelete then button(panel,"delete","删除",1048-width,445,width,50,send,"danger") end
     local title = state.active and (row.id == state.active and "继续游戏" or "切换存档") or "进入游戏"
-    button(panel, "play", row.error and "查看原因" or title, 685, 498, 260, 58, send, "primary")
+    button(panel, "play", row.error and "查看原因" or title, 772, 532, 280, 65, send, "primary")
   end
 end
 
@@ -185,46 +154,61 @@ function View.render(state, send)
   View.close()
   local root = CS.FairyGUI.GRoot.inst
   local w, h = root.width, root.height
-  local scale = math.min(w / (W + 68), h / (H + 48), 1.14)
+  local scale = math.min(w / (SW + 64), h / (SH + 48), 1.16)
   layer = container(root, "save-manager", 0, 0, w, h)
   layer.sortingOrder = 12000
-  block(layer, 0, 0, w, h, 0x040C19, .68)
-  local panel = container(layer, "save-card", (w - W * scale) / 2, (h - H * scale) / 2, W, H)
+  UI.backdrop(layer,w,h,state.dialog=="waiting" and "r33y9q" or "pw8ta2")
+  local panel = container(layer, "save-card", (w - SW * scale) / 2, (h - SH * scale) / 2, SW, SH)
   panel:SetScale(scale, scale)
-  block(panel, 0, 0, W, H, line)
-  block(panel, 1, 1, W - 2, H - 2, ink)
-  block(panel, 38, 93, 907, 1, line)
-  block(panel, 38, 93, 136, 2, gold)
-  diamond(panel, 55, 39, 17, gold)
-  diamond(panel, 55, 44, 10, ink)
-  text(panel, state.bin and "回收站" or state.active and "存档管理" or "选择存档", 86, 18, 186, 66, 31, ivory)
-  text(panel, ("本机  /  %d 份"):format(#state.items), 280, 24, 216, 57, 18, muted)
-  button(panel, "bin", state.bin and "存档列表" or ("回收站  " .. state.binCount), 570, 26, 154, 48, send)
-  if state.failure then
-    button(panel, "retry", "重试", 737, 26, 148, 48, send)
-  elseif not state.bin then
-    button(panel, "create", "＋ 新建存档", 737, 26, 148, 48, send)
+  -- The native channel chooser covers this fallback while it owns focus.
+  if state.dialog=="waiting" then
+    text(panel, "等待授权",298,223,500,52,30,ivory,"Center")
+    text(panel, "请在授权页完成登录，返回后可核对进度。",248,278,600,44,20,muted,"Center")
+    button(panel, "cancel", "取消导入",428,353,240,56,send)
+    return
   end
-  button(panel, "close", "×", 898, 26, 48, 48, send)
+  UI.panel(panel,SW,SH,.71)
+  UI.heading(panel,40,30,281)
+  text(panel, state.bin and "回收站" or state.active and "存档管理" or "选择存档", 61, 18, 160, 65, 33, ivory)
+  text(panel, ("本机  /  %d 份"):format(#state.items), 224, 24, 148, 57, 17, muted)
+  if state.preset and not state.bin and not state.failure and not state.error and not state.fileSaved then
+    button(panel, "preset", "满配测试", 386, 541, 152, 48, send)
+  end
+  if state.files and not state.bin and not state.failure then
+    button(panel,"file-import","文件导入",419,28,138,50,send)
+  end
+  if state.canImport and not state.bin and not state.failure then
+    button(panel,"import","在线导入",565,28,138,50,send)
+  end
+  button(panel,"bin",state.bin and "存档列表" or ("回收站 "..state.binCount),711,28,138,50,send)
+  if state.failure then
+    button(panel, "retry", "重试", 857, 28, 146, 50, send)
+  elseif not state.bin then
+    button(panel, "create", "新建存档", 857, 28, 146, 50, send)
+  end
+  button(panel, "close", "×", 1013, 23, 62, 58, send)
+  block(panel,44,94,1004,1,line,.64)
   if state.row then
     list(panel, state, send)
     detail(panel, state, send)
   elseif state.failure then
-    text(panel, "无法读取存档", 60, 210, 864, 60, 30, ivory, "Center")
-    button(panel, "retry-list", "重新读取", 366, 330, 252, 56, function() send("retry") end, "primary")
+    text(panel, "无法读取存档", 60, 206, SW-120, 60, 30, ivory, "Center")
+    button(panel, "retry-list", "重新读取", 422, 330, 252, 56, function() send("retry") end, "primary")
   else
-    diamond(panel, 492, 177, 34, gold)
-    diamond(panel, 492, 184, 24, ink)
-    text(panel, state.bin and "回收站为空" or "暂无本地存档", 60, 245, 864, 60, 30, ivory, "Center")
+    UI.art(panel,state.bin and "nbugdp" or "o09y9f",477,122,142,142,1,"rsupm7zx")
+    text(panel, state.bin and "回收站为空" or "暂无本地存档", 60, 262, SW-120, 60, 30, ivory, "Center")
     text(panel, state.bin and "删除的存档会保留在这里，直到你手动清除。" or "新建一份存档，开始自己的旅程。",
-      60, 302, 864, 42, 20, muted, "Center")
-    button(panel, "empty-action", state.bin and "返回列表" or "新建存档", 366, 372, 252, 56,
+      60, 320, SW-120, 42, 20, muted, "Center")
+    button(panel, "empty-action", state.bin and "返回列表" or "新建存档", 422, 391, 252, 61,
       function() send(state.bin and "bin" or "create") end, "primary")
   end
-  button(panel, "quit", "退出游戏", 38, 503, 143, 48, send)
-  if state.active then button(panel, "logout", "退出存档", 193, 503, 147, 48, send) end
+  block(panel,44,517,1004,1,line,.64)
+  button(panel, "quit", "退出游戏", 44, 541, 146, 49, send)
+  if state.active then button(panel, "logout", "退出存档", 204, 541, 146, 49, send) end
   if state.error then
-    text(panel, state.error, 350, 504, 329, 46, 17, danger, "Center").name = "slot-error"
+    text(panel, state.error, 356, 541, 405, 49, 18, danger, "Center").name = "slot-error"
+  elseif state.fileSaved then
+    text(panel,"存档文件已导出",356,541,405,49,18,gold,"Center").name="file-saved"
   end
   if state.dialog then dialog(panel, state, send) end
 end
@@ -247,7 +231,7 @@ local function workshop(slots,trace,forge)
   local rows,suits
   if forge~="rotation" then rows,suits=G.list() end
   local sw,sh=1160,638
-  local amber,dim,white,acid,bg,strip,edge=0xF3DA93,0xBDC0BB,0xF4F2E9,0xECF769,0x16171A,0x232528,0x494944
+  local amber,dim,white,acid,bg,edge=gold,muted,ivory,UI.accent,ink,line
   local s={page=1,group=1,query="",quantity="1",suit=1,star=4,part=3,level=12,sub={},points={}}
   local render,modal,searchBox,qtyBox
   local function toast(t) FloatTipsUtil.ShowWarnTips(t) end
@@ -286,11 +270,8 @@ local function workshop(slots,trace,forge)
     local row=container(p,"entry",x,y,w,h)
     local chosen=style=="on"
     local hot=style=="go"
-    block(row,0,0,w,h,hot and acid or chosen and amber or edge)
-    if not hot then
-      block(row,1,1,w-2,h-2,chosen and 0x423B2C or strip)
-      if chosen then block(row,0,0,4,h,amber) end
-    end
+    if hot or (not chosen and h <= 54) then UI.key(row,w,h,hot and "primary" or nil)
+    else UI.row(row,w,h,chosen) end
     if fn then row.onClick:Set(action(fn)) end
     return row
   end
@@ -355,10 +336,8 @@ local function workshop(slots,trace,forge)
     local shade=container(p,"chooser",0,0,sw,sh)
     block(shade,0,0,sw,sh,0x030404,.81)
     local c=container(shade,"sheet",(sw-w)/2,(sh-h)/2,w,h)
-    block(c,0,0,w,h,edge)
-    block(c,1,1,w-2,h-2,bg)
-    block(c,0,0,w,3,amber)
-    diamond(c,32,38,10,amber)
+    UI.panel(c,w,h)
+    UI.heading(c,31,18)
     label(c,title,56,14,w-94,54,25)
     lineAt(c,26,76,w-52)
     return c
@@ -584,7 +563,7 @@ local function workshop(slots,trace,forge)
       s.catalog=result
       s.pick=nil
       render()
-      toast(id==0 and "已恢复自动轮换" or "已切换首领")
+      toast(id==0 and "已恢复自动轮换" or k=="fault" and "已切换灾兆断层" or "已切换首领")
     end
     local function openMode()
       if opt.locked then toast(opt.locked) return end
@@ -592,7 +571,14 @@ local function workshop(slots,trace,forge)
         return session:isCurrent() and slots.session==session
       end
       View.close()
-      if k=="world" then
+      if k=="fault" then
+        ld("TimeLimitedTower",function()
+          if not ready() then return end
+          TimeLimitedTowerService.GetTimeLimitedTowerInfoReq(function()
+            if ready() then OpenWindow(WinResConfig.TimeLimitedTowerWindow.name) end
+          end)
+        end)
+      elseif k=="world" then
         ld("WorldBoss")
         if EnterClampUtil.WhetherToEnter(FEATURE_ENUM.WORLD_BOSS,true) then
           WorldBossService.GetWorldBossAllInfoReq(function()
@@ -611,36 +597,51 @@ local function workshop(slots,trace,forge)
         if EnterClampUtil.WhetherToEnter(FEATURE_ENUM.HOME_GUILD_WAR,true) then GuildWarMgr.OpenGuildWarWindow() end
       end
     end
-    for i,tab in ipairs({{"world","噩梦投影"},{"raid","幻象禁地"},{"war","强敌来袭"}}) do
-      btn(p,tab[2],30+(i-1)*370,82,360,52,function()
+    local tabs={{"world","噩梦投影"},{"raid","幻象禁地"},{"war","强敌来袭"}}
+    if s.catalog.fault then tabs[4]={"fault","灾兆断层"} end
+    local width=1110//#tabs
+    for i,tab in ipairs(tabs) do
+      btn(p,tab[2],30+(i-1)*width,82,width-10,52,function()
         s.mode,s.pick=tab[1],nil
         render()
       end,k==tab[1] and "on" or nil,23)
     end
-    label(p,k=="war" and "选择首领阵容" or "选择首领",33,149,300,38,21,amber)
-    label(p,(k=="war" and "%d 组可选" or "%d 位可选"):format(#opt.rows),519,149,171,38,18,dim,"Right")
-    local stride=k=="raid" and 79 or 106
-    for i,row in ipairs(opt.rows) do
-      local h=stride-10
-      local pane=tile(p,30,194+(i-1)*stride,666,h,function() s.pick=row.id;render() end,
-        s.pick==row.id and "on" or nil)
-      local c=s.pick==row.id and amber or dim
-      label(pane,("%02d"):format(i),7,0,70,h,24,c,"Center")
-      block(pane,74,14,1,h-28,edge)
-      label(pane,row.name,96,h/2-32,412,35,23,white)
-      label(pane,row.note,96,h/2+3,549,29,17,dim)
-      if row.id==opt.current then
-        label(pane,"生效中",532,h/2-31,111,33,18,acid,"Right")
-      elseif row.id==s.pick then
-        label(pane,"已选",536,h/2-31,107,33,18,amber,"Right")
+    if k=="fault" then
+      label(p,"选择期数",33,149,300,38,21,amber)
+      label(p,"本周已通关层数",475,149,215,38,18,dim,"Right")
+      for i,row in ipairs(opt.rows) do
+        local pane=tile(p,30+((i-1)%5)*135,194+((i-1)//5)*79,126,70,
+          function() s.pick=row.id;render() end,s.pick==row.id and "on" or nil)
+        local active=row.id==opt.current
+        label(pane,(active and "◆ " or "")..row.name,1,4,124,33,19,active and acid or white,"Center")
+        label(pane,("%d / 10"):format(row.passed),1,36,124,28,17,dim,"Center")
+      end
+    else
+      label(p,k=="war" and "选择首领阵容" or "选择首领",33,149,300,38,21,amber)
+      label(p,(k=="war" and "%d 组可选" or "%d 位可选"):format(#opt.rows),519,149,171,38,18,dim,"Right")
+      local stride=k=="raid" and 79 or 106
+      for i,row in ipairs(opt.rows) do
+        local h=stride-10
+        local pane=tile(p,30,194+(i-1)*stride,666,h,function() s.pick=row.id;render() end,
+          s.pick==row.id and "on" or nil)
+        local c=s.pick==row.id and amber or dim
+        label(pane,("%02d"):format(i),7,0,70,h,24,c,"Center")
+        block(pane,74,14,1,h-28,edge)
+        label(pane,row.name,96,h/2-32,412,35,23,white)
+        label(pane,row.note,96,h/2+3,549,29,17,dim)
+        if row.id==opt.current then
+          label(pane,"生效中",532,h/2-31,111,33,18,acid,"Right")
+        elseif row.id==s.pick then
+          label(pane,"已选",536,h/2-31,107,33,18,amber,"Right")
+        end
+      end
+      if k~="raid" then
+        label(p,k=="war" and "选择阵容后，可在会战地图中挑选目标。" or "最高伤害与出战阵容按首领分别记录。",
+          32,531,656,44,19,dim)
       end
     end
-    if k~="raid" then
-      label(p,k=="war" and "选择阵容后，可在会战地图中挑选目标。" or "最高伤害与出战阵容按首领分别记录。",
-        32,531,656,44,19,dim)
-    end
-    block(p,720,157,410,432,0x1D1F22)
-    diamond(p,748,187,8,amber)
+    block(p,720,157,410,432,0x171617)
+    UI.heading(p,738,166,280)
     label(p,opt.selected==0 and "自动轮换" or "手动指定",769,167,318,41,20,amber)
     label(p,identify(opt.current) or "本期首领",746,218,365,52,29,white)
     label(p,"自动模式  ·  "..(identify(opt.automatic) or "本期首领"),746,274,361,35,17,dim)
@@ -655,7 +656,7 @@ local function workshop(slots,trace,forge)
     end or nil)
     btn(p,pending and "应用切换" or "前往挑战",744,520,362,52,
         pending and function()apply(s.pick)end or openMode,(pending or not opt.locked) and "go" or nil,22)
-    label(p,"首领选择仅对本存档生效。切换不会补充次数或重置奖励。",32,593,1096,32,17,dim)
+    label(p,"轮换选择仅对本存档生效。切换不会补充次数或重置奖励。",32,593,1096,32,17,dim)
   end
 
 
@@ -670,10 +671,8 @@ local function workshop(slots,trace,forge)
     block(layer,0,0,w,h,0x040509,.82)
     local p=container(layer,"workshop",(w-sw*scale)/2,(h-sh*scale)/2,sw,sh)
     p:SetScale(scale,scale)
-    block(p,0,0,sw,sh,edge)
-    block(p,1,1,sw-2,sh-2,bg,.99)
-    block(p,2,2,sw-4,64,0x0C0D0E)
-    diamond(p,35,33,11,amber)
+    UI.panel(p,sw,sh)
+    UI.heading(p,35,10,318)
     label(p,forge=="rotation" and "首领轮换" or forge and "徽章制作" or "GM 物品发放",59,7,350,53,27)
     label(p,("当前存档  %02d"):format(slots.active),737,8,216,51,19,dim,"Right")
     btn(p,"返回设置",977,12,153,42,View.close)
@@ -702,24 +701,28 @@ local function attachWorkshop(slots,trace)
         item.localEntry=true
         item.name,item.btnTxt,item.tips=name,action,tips
         item.clickFunc=function()
-          local ok,err=xpcall(function()workshop(slots,trace,forge)end,debug.traceback)
+          local ok,err=xpcall(function()
+            if forge=="festival" then return View.openFestival() end
+            workshop(slots,trace,forge)
+          end,debug.traceback)
           if not ok then View.close();trace("workshop-open "..tostring(err));FloatTipsUtil.ShowWarnTips("打开失败，请重试") end
         end
         rows[#rows+1]=item
       end
       add(rows[1],"GM 物品发放","GM 入口","搜索物品并指定数量，发送至本档邮箱。",false)
       add(rows[3],"徽章制作","制作徽章","选择套装、位置与属性，分配强化点数后通过邮件领取。",true)
-      add(rows[2],"首领轮换","切换首领","切换噩梦投影、幻象禁地和强敌来袭的首领。","rotation")
+      add(rows[2],"首领轮换","切换首领","切换噩梦投影、幻象禁地、强敌来袭和灾兆断层。","rotation")
+      add(rows[1],"活动切换","切换活动","选择主页展示的活动，各活动的进度独立保留。","festival")
     end
     -- Leave the original settings rows intact. Keep their descriptions
-    -- clear of the bottom fade on the six-row account page only.
+    -- clear of the bottom fade on the seven-row account page only.
     if uis then
       local ok,err=pcall(function()
         local list=uis.Main.GameSet.SetUI.SetTipsList
         normalGap=normalGap or list.lineGap
         normalY,normalHeight=normalY or list.y,normalHeight or list.height
         local account=type(rows)=="table" and rows[6] and rows[6].localEntry
-        list.lineGap=account and normalGap-19 or normalGap
+        list.lineGap=account and normalGap-25 or normalGap
         list.y=normalY-(account and 35 or 0)
         list.height=normalHeight+(account and 68 or 0)
       end)
@@ -749,11 +752,11 @@ local function library(slots,openBook,chapter,page,tab)
   local scale=math.min(w/(W+48),h/(H+42),1.17)
   layer=container(root,"story-library",0,0,w,h)
   layer.sortingOrder=12000
-  block(layer,0,0,w,h,0x040C19,.84)
+  UI.backdrop(layer,w,h,"r33y9q")
   local panel=container(layer,"reader",(w-W*scale)/2,(h-H*scale)/2,W,H)
   panel:SetScale(scale,scale)
-  block(panel,0,0,W,H,line)
-  block(panel,1,1,W-2,H-2,ink)
+  UI.panel(panel,W,H)
+  UI.heading(panel,24,20)
   block(panel,36,84,912,1,line)
   block(panel,36,84,144,2,gold)
   block(panel,36,484,912,1,line)
@@ -830,14 +833,51 @@ local function bindBanner(trace)
     if not root then return end
     local region=root:GetChild("Main"):GetChild("CardShowRegion")
     local list=region:GetChild("BannerList")
-    local item=list:GetChildAt(list.numChildren-1)
-    if not item or item:GetChild("cn-choice") then return end
+    if list.numChildren==0 then return end
+    -- D415 recycles the buttons. Clear stale labels even when the order changes.
+    for i=0,list.numChildren-1 do
+      local old=list:GetChildAt(i):GetChild("cn-choice")
+      if old then old:Dispose() end
+    end
+    local activity=70060295
+    local index
+    for i,row in ipairs(window.SortGacha()) do
+      if row.actId==activity then index=i-1;break end
+    end
+    if not index or index>=list.numChildren then return end
+    local item=list:GetChildAt(index)
+    local choice=LotteryData.GetGachaPoolByActId(activity)
+    local pool=choice and (choice.poolId or 0)>0 and TableData.GetConfig(choice.poolId,"BaseGacha")
     local w,h=item.width,item.height
     local tab=container(item,"cn-choice",0,0,w,h)
     tab.touchable=false
-    block(tab,2,2,w-4,h-4,ink,.89)
-    block(tab,2,2,3,h-4,gold)
-    text(tab,"五星自选",0,0,w,h,22,gold,"Center")
+    if not pool then
+      UI.row(tab,w,h,true)
+      text(tab,"五星自选",0,0,w,h,22,gold,"Center")
+      return
+    end
+    -- A refresh can leave the last 25 pixels of the portrait outside the list.
+    if LotteryData.curPage==index and list.scrollPane then
+      list:ScrollToView(index,false)
+    end
+    local loader=item:GetChild("BannerLoader")
+    loader.url=UIUtil.GetResUrl(pool.banner)
+    if pool.banner==TableData.GetConfig(24000002,"BaseGacha").banner then
+      local card=TableData.GetConfig(pool.main_card_ids[1],"BaseCard")
+      local portrait=CS.FairyGUI.UIObjectFactory.NewObject(CS.FairyGUI.ObjectType.Loader)
+      UI.row(tab,w,h,true)
+      -- The rectangular head is designed for the wide UP strip. A square
+      -- portrait fits this shorter tile without cropping or covering the face.
+      local side=h-8
+      portrait.fill=CS.FairyGUI.FillType.Scale
+      portrait.align=CS.FairyGUI.AlignType.Center
+      portrait.verticalAlign=CS.FairyGUI.VertAlignType.Middle
+      place(tab,portrait,w-side-5,4,side,side)
+      UIUtil.SetHeadByFaceId(card.fashion_id+1,portrait,HEAD_ICON_TYPE_ENUM.SQUARE)
+      text(tab,card.name(),6,22,w-side-14,h-26,21,ivory,"Center")
+    end
+    block(tab,2,2,46,23,ink,.8)
+    text(tab,"自选",2,2,46,23,15,gold,"Center")
   end
   window.InitBannerList=function(...)
     init(...)
@@ -862,24 +902,22 @@ local function festivalPicker(slots,selected,update,page)
   local scale=math.min(w/(W+60),h/(H+50),1.18)
   layer=container(root,"festival-archive",0,0,w,h)
   layer.sortingOrder=12000
-  block(layer,0,0,w,h,0x090A12,.78)
+  UI.backdrop(layer,w,h,"yu52ah")
   local panel=container(layer,"festival-list",(w-W*scale)/2,(h-H*scale)/2,W,H)
   panel:SetScale(scale,scale)
-  block(panel,0,0,W,H,0x897754)
-  block(panel,1,1,W-2,H-2,0x181820)
-  diamond(panel,49,35,14,gold)
+  UI.panel(panel,W,H)
+  UI.heading(panel,40,16)
   text(panel,"切换活动",76,15,195,54,31,ivory)
   text(panel,"当前活动　"..selected.name(),279,17,560,51,21,gold)
   button(panel,"close","×",899,16,52,48,View.close)
-  block(panel,34,80,916,1,0x695D4F)
+  block(panel,34,80,916,1,line)
   local function show(n) festivalPicker(slots,selected,update,n) end
   for i=(page-1)*9+1,math.min(#all,page*9) do
     local event=all[i]
     local k=(i-1)%9
     local chosen=event.id==selected.id
     local card=container(panel,"event-"..event.id,35+k%3*309,95+(k//3)*134,296,124)
-    block(card,0,0,296,124,chosen and gold or 0x48434B)
-    block(card,2,2,292,120,chosen and 0x3B3129 or 0x22232C)
+    UI.row(card,296,124,chosen)
     local art=CS.FairyGUI.UIObjectFactory.NewObject(CS.FairyGUI.ObjectType.Loader)
     art.fill=CS.FairyGUI.FillType.Scale
     art.align=CS.FairyGUI.AlignType.Center
@@ -897,11 +935,56 @@ local function festivalPicker(slots,selected,update,page)
       View.close()
     end)
   end
-  block(panel,34,502,916,1,0x695D4F)
+  block(panel,34,502,916,1,line)
   button(panel,"prev","上一页",36,517,137,49,function() show((page-2)%pages+1) end)
   text(panel,page.."  /  "..pages,179,516,112,50,20,gold,"Center")
   button(panel,"next","下一页",295,517,137,49,function() show(page%pages+1) end)
   text(panel,"切换后保留各活动进度",450,516,498,50,19,muted,"Right")
+end
+
+local function festivalWindow(event,kind)
+  return WinResConfig["Activity"..(event.show==1 and "" or event.show)..kind.."Window"]
+end
+
+local function openFestivalPass(event)
+  ld("Passport",function()
+    PassportService.GetBattlePassInfoReq(function()
+      if ActivityDungeonData.GetShowId()~=event.show then return end
+      local pass=PassportData.GetActivityPassport()
+      if not pass or pass.passPortId~=event.config.pass_port_id then
+        FloatTipsUtil.ShowWarnTips("当前活动凭证尚未解锁")
+        return
+      end
+      ActivityDungeonMgr.activityIndex=0
+      OpenWindow(festivalWindow(event,"Passport").name)
+    end)
+  end)
+end
+
+-- The first four D415 controllers hide the native PassBtn when setting
+-- up the active event. Story review skips InitBtnTxt and stays unchanged.
+local function bindEarlyPass(event)
+  local entry=festivalWindow(event,"Dungeon")
+  local window=require(entry.name)
+  local init=window.InitBtnTxt
+  if window.localPassInit==init then return end
+  local getter="Get"..entry.package.."_ActivityDungeonWindowUis"
+  local create=_G[getter]
+  local refs=setmetatable({},{__mode="v"})
+  _G[getter]=function(...)
+    local controls=create(...)
+    refs.controls=controls
+    return controls
+  end
+  window.InitBtnTxt=function(...)
+    init(...)
+    local pass=refs.controls and refs.controls.Main.PassBtn
+    if not pass then return end
+    pass.visible=true
+    UIUtil.SetText(pass,TableData.GetConfig(event.config.pass_port_id,"BaseBattlePassport").name())
+    pass.onClick:Set(function() openFestivalPass(event) end)
+  end
+  window.localPassInit=window.InitBtnTxt
 end
 
 -- Seven events normally open a separate network-driven manor. Their
@@ -913,18 +996,17 @@ local function mapMenu(event)
   local scale=math.min(w/906,h/546,1.2)
   layer=container(root,"event-journey",0,0,w,h)
   layer.sortingOrder=12000
-  block(layer,0,0,w,h,0x080811,.76)
+  block(layer,0,0,w,h,0x080807,.76)
   local panel=container(layer,"event-route",(w-830*scale)/2,(h-454*scale)/2,830,454)
   panel:SetScale(scale,scale)
-  block(panel,0,0,830,454,0x947954)
-  block(panel,1,1,828,452,0x16151C)
+  UI.panel(panel,830,454)
   local art=CS.FairyGUI.UIObjectFactory.NewObject(CS.FairyGUI.ObjectType.Loader)
   place(panel,art,2,2,826,450)
   art.fill=CS.FairyGUI.FillType.ScaleNoBorder
   art.touchable=false
   art.url=UIUtil.GetResUrl(event.config.bg_task)
   art.alpha=.40
-  block(panel,1,1,828,452,0x0E0D14,.47)
+  block(panel,1,1,828,452,0x0B0A09,.47)
   text(panel,"活动旅程",49,22,201,52,25,gold)
   button(panel,"close","×",751,21,52,48,View.close)
   local title=CS.FairyGUI.UIObjectFactory.NewObject(CS.FairyGUI.ObjectType.Loader)
@@ -935,8 +1017,12 @@ local function mapMenu(event)
   local info=ActivityDungeonData.GetActivityInfo()
   text(panel,event.name(),395,94,411,54,32,ivory)
   text(panel,"已通关  "..#info.finishStages.."  关",395,148,398,38,20,gold)
+  button(panel,"route-Passport","活动凭证",395,191,227,45,function()
+    View.close()
+    openFestivalPass(event)
+  end)
   local function enter(kind)
-    local win=WinResConfig["Activity"..event.show..kind.."Window"]
+    local win=festivalWindow(event,kind)
     if not win then FloatTipsUtil.ShowWarnTips("此活动没有对应的窗口");return end
     View.close()
     OpenWindow(win.name)
@@ -961,6 +1047,10 @@ local function bindEventRoutes(events)
   local original=ActivityDungeonMgr.OpenWindow
   View.openEvent=function(show,...)
     for _,event in ipairs(events.catalog()) do
+      if event.show==show and show<=4 then
+        bindEarlyPass(event)
+        break
+      end
       if event.show==show and event.map and ActivityDungeonData.GetActivityStageByShowId(show) then
         ActivityDungeonData.SaveShowId(show)
         local ok,why=pcall(mapMenu,event)
@@ -1021,20 +1111,18 @@ local function homeEvents(bottom,slots,trace)
   origin:AddChild(banner)
   banner:SetXY(115,2)
   ChangeUIController(banner,"lock",0)
-  local switch=container(origin,"change-event",130+banner.width,30,132,53)
-  block(switch,0,0,132,53,0xAE9366,.9)
-  block(switch,1,1,130,51,0x18151B,.94)
-  diamond(switch,17,21,8,gold)
-  text(switch,"切换活动",23,0,105,53,21,ivory,"Center")
-  switch.onClick:Set(function()
-    local ok,err=pcall(festivalPicker,slots,selected,function(nextEvent)
+  banner.name="local-festival"
+  View.openFestival=function()
+    festivalPicker(slots,events.current(slots.session:read().profile),function(nextEvent)
       selected=nextEvent
       home.ShowActivityDungeon()
       ActivityDungeonData.ClearData()
       ActivityDungeonService.GetActivityAllReq()
+      if PassportService and PassportService.GetBattlePassInfoReq then
+        PassportService.GetBattlePassInfoReq()
+      end
     end)
-    if not ok then View.close();trace("event-picker "..tostring(err)) end
-  end)
+  end
   local function show()
     ChangeController(bottom.ScheduleCtr,1)
     UIUtil.SetText(bottom.ScheduleBtn,T(1731),"NameTxt")
@@ -1084,6 +1172,7 @@ local function bindAccount(open, trace, slots)
       FloatTipsUtil.ShowWarnTips("剧情原文打开失败，请重试")
     end
   end
+  local tipY
   View.drawSetting = function(item, definition, ...)
     local icon = definition.iconName
     if not definition.localEntry and (icon == "Account_2" or (icon == "Account_3" and View.books)) then
@@ -1098,7 +1187,17 @@ local function bindAccount(open, trace, slots)
       end
       definition = row
     end
-    return draw(item, definition, ...)
+    local result = draw(item, definition, ...)
+    -- Row objects are reused on other tabs. Restore their normal text baseline.
+    if item and item.GetChild then
+      local tips = item:GetChild("TipsTxt")
+      if tips then
+        tipY = tipY or tips.y
+        local account = definition.localEntry or (icon and icon:match("^Account_"))
+        tips.y = tipY - (account and 6 or 0)
+      end
+    end
+    return result
   end
   window.UpdateSetTips = View.drawSetting
 end
@@ -1117,7 +1216,7 @@ function View.bindHome(open, trace, slots)
     local ok, message = pcall(bindAccount, open, trace, slots)
     if not ok then trace("account-settings-error " .. tostring(message)) end
     local bottom = controls.Main and controls.Main.BottomLeft
-    if bottom and not bottom.root:GetChild("change-event") then
+    if bottom and not bottom.root:GetChild("local-festival") then
       ok, message = pcall(homeEvents, bottom, slots, trace)
       if not ok then trace("home-events-error " .. tostring(message)) end
     end
