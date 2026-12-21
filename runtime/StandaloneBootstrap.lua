@@ -704,6 +704,42 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
     return true
   end
 
+  -- Programmatic overlays (the passport picker) commit through the same
+  -- transaction path as wire requests even though the name has no protocol
+  -- command. Only the local UI calls this, never Net.Send.
+  local localSequence = 0
+  local function localRequest(name, request)
+    local session = menu and menu.slots.session
+    if starting or not session then return nil, "SESSION_CLOSED" end
+    local current = generation
+    if projectedRevision ~= session:revision() then
+      local latest, reason = session:read()
+      if not latest then return nil, reason end
+      project(latest)
+    end
+    local now = currentTime()
+    local settled, failure = advance(session, now)
+    if not settled then return nil, failure end
+    if current ~= generation or session ~= menu.slots.session then return nil, "SESSION_CLOSED" end
+    local handler = replies and replies[name]
+    if not handler then return nil, "RC_NO_MSG_HANDLER" end
+    localSequence = localSequence + 1
+    local result, reason, after, saved = handler(request or {},
+      {session=session, sequence=localSequence, now=now})
+    if result == nil then return nil, reason end
+    if saved and not pcall(publish, saved, name) then
+      trace("refresh-error " .. name)
+      return nil, "REFRESH_ERROR"
+    end
+    if after and not pcall(after) then trace("refresh-error " .. name) end
+    if name == "PassportSelectPhase" and shared and shared.passport and shared.passport.announce then
+      local ok, err = pcall(shared.passport.announce, replies, now, push)
+      if not ok then trace("passport-announce-error " .. tostring(err)) end
+    end
+    return result
+  end
+  if shared then shared.localRequest = localRequest end
+
   if shared then
     local lastCheck
     tick = function()
@@ -804,6 +840,7 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
     PASSPORT_LIMIT = "已达到本期等级或本周名望上限",
     PASSPORT_LOCKED = "当前凭证尚未解锁或已购买",
     PASSPORT_EMPTY = "暂无可领取的奖励",
+    INVALID_PASSPORT_PHASE = "请选择有效的凭证期次",
     PURCHASE_LOCKED = "未满足购买或领取条件",
     PURCHASE_LIMIT = "已达购买上限",
     PURCHASE_CLAIMED = "当前没有可领取的奖励",
@@ -1183,6 +1220,10 @@ message QuickBossChallengeRsp { repeated .DropTuple rewards = 1; }
   if shared and shared.mail then shared.mail.install(trace) end
   if shared and shared.notices then shared.notices.install(trace) end
   if shared and shared.passport then shared.passport.install(trace, shared) end
+  if shared and shared.marketView and shared.marketView.install then
+    local ok, failure = pcall(shared.marketView.install, shared, trace)
+    if not ok then trace("market-install-error " .. tostring(failure)) end
+  end
   if shared and shared.story and shared.story.install then shared.story.install(trace) end
   trace("installed")
 end

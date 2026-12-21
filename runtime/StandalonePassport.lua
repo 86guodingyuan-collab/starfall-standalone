@@ -4,7 +4,7 @@ local Passport = {}
 -- then the older ones in descending order. Both endpoints are local policy.
 Passport.replayFrom = 1796072400 -- 2026-12-01 05:00 UTC+8
 Passport.periodDays = 42
-local clock, phases
+local clock, phases, byId
 local cycles = {
   {field="dailyTask", ids="day_task", kind="day"},
   {field="weeklyTask", ids="week_task", kind="week"},
@@ -20,9 +20,7 @@ local function integer(n, low, high)
 end
 
 -- Validation must also work before Lua tables are loaded on the slot screen.
--- All 28 regular D415 phases have 51 rewards per track (including level 0).
-function Passport.valid(profile, codec)
-  local state = profile.passport
+local function validEvents(profile, codec)
   local function object(t)
     return type(t) == "table" and t ~= codec.null and not codec.isArray(t)
   end
@@ -43,7 +41,14 @@ function Passport.valid(profile, codec)
       end
     end
   end
-  if state == nil then return true end
+  return true
+end
+
+-- All 28 regular D415 phases have 51 rewards per track (including level 0).
+local function validState(state, codec)
+  local function object(t)
+    return type(t) == "table" and t ~= codec.null and not codec.isArray(t)
+  end
   if not object(state) or not integer(state.schema, 1, 1) or not integer(state.start, 0)
       or not integer(state.id, 70040010, 70040280) or state.id % 10 ~= 0
       or not integer(state.tier, 0, 2) or not integer(state.level, 0, 50)
@@ -62,22 +67,30 @@ function Passport.valid(profile, codec)
   return true
 end
 
+function Passport.valid(profile, codec)
+  if not validEvents(profile, codec) then return false end
+  local state = profile.passport
+  if state ~= nil and not validState(state, codec) then return false end
+  local archive = profile.passportArchive
+  if archive == nil then return true end
+  if type(archive) ~= "table" or archive == codec.null or codec.isArray(archive) then return false end
+  for key, saved in pairs(archive) do
+    if type(key) ~= "string" or not key:match("^%d%d%d%d%d%d%d%d$") then return false end
+    if not validState(saved, codec) or tostring(saved.id) ~= key then return false end
+    -- The active phase owns its snapshot. Keeping a copy in the archive would
+    -- let a stale rollback revive an older level or claim bitmap.
+    if state and state.id == saved.id then return false end
+  end
+  return true
+end
+
 local function effective(profile, now)
   return math.max(now, profile.clock and profile.clock.seen or 0)
 end
 
-local function unlocked(profile)
-  return profile.actor.level >= TableData.GetConfig(10111, "BaseFeature").level -- HOME_TASK
-end
-
-function Passport.period(profile, now)
-  local duration = Passport.periodDays * 86400
-  local index = (effective(profile, now) - Passport.replayFrom) // duration
-  local start = Passport.replayFrom + index * duration
-  return start, start + duration, index
-end
-
-local function phase(profile, now)
+-- Every regular phase lives in the same group 1 table. The automatic rotation
+-- and the player's manual pick both read this one list, newest first.
+local function allPhases()
   if not phases then
     phases = {}
     for _, row in pairs(TableData.GetTable("BaseBattlePassport")) do
@@ -85,8 +98,55 @@ local function phase(profile, now)
     end
     table.sort(phases, function(a, b) return a.id > b.id end)
   end
-  local start, finish, index = Passport.period(profile, now)
-  return phases[index % #phases + 1], start, finish
+  return phases
+end
+
+local function phaseById(id)
+  if not byId then
+    byId = {}
+    for _, row in ipairs(allPhases()) do byId[row.id] = row end
+  end
+  return math.type(id) == "integer" and byId[id] or nil
+end
+
+function Passport.unlocked(profile)
+  return profile.actor.level >= TableData.GetConfig(10111, "BaseFeature").level -- HOME_TASK
+end
+
+local unlocked = Passport.unlocked
+
+-- A stored snapshot stays in charge for 42 days from its own start. Past that
+-- the automatic rotation resumes, so an untouched save keeps the old behavior.
+local function alive(state, at, duration)
+  if type(state) ~= "table" or math.type(state.start) ~= "integer" then return false end
+  if not phaseById(state.id) then return false end
+  return state.start <= at and at < state.start + duration
+end
+
+-- Resolve the automatic target through the archive as well. Until the next
+-- commit, a live archived phase is the source for all reads, including shop
+-- dates and claim masks. An expired snapshot never extends its own season.
+local function phase(profile, now)
+  local duration = Passport.periodDays * 86400
+  local at = effective(profile, now)
+  local state = profile.passport
+  if alive(state, at, duration) then
+    return phaseById(state.id), state.start, state.start + duration, state
+  end
+  local index = (at - Passport.replayFrom) // duration
+  local list = allPhases()
+  local config = list[index % #list + 1]
+  local saved = profile.passportArchive and profile.passportArchive[tostring(config.id)]
+  if alive(saved, at, duration) and saved.id == config.id then
+    return config, saved.start, saved.start + duration, saved
+  end
+  local start = Passport.replayFrom + index * duration
+  return config, start, start + duration, nil, index
+end
+
+function Passport.period(profile, now)
+  local _, start, finish, _, index = phase(profile, now)
+  return start, finish, index
 end
 
 function Passport.isActive(id, profile, now)
@@ -126,18 +186,123 @@ local function current(profile, now, write, shared, requested)
     local state, config, finish = eventPass(profile, now, write, shared, requested)
     if state then return state, config, finish end
   end
-  local config, start, finish = phase(profile, now)
+  local config, start, finish, state = phase(profile, now)
   local week = clock:start("week", now)
-  local state = profile.passport
-  if not state or state.id ~= config.id or state.start ~= start then
+  if not state then
     state = {schema=1, id=config.id, start=start, tier=0, level=0, exp=0, free=0, paid=0,
       week=week, weekExp=0, tasks={}}
   end
   if write then
+    local archive = profile.passportArchive
+    if archive then
+      archive[tostring(config.id)] = nil
+      if not next(archive) then profile.passportArchive = nil end
+    end
     if state.week ~= week then state.week, state.weekExp = week, 0 end
     profile.passport = state
   end
   return state, config, finish
+end
+
+-- The picker lists every regular phase. A snapshot keeps its own level, claims
+-- and tasks until its 42 days run out; only live phases stay in the archive.
+local function fashionName(id)
+  local row = math.type(id) == "integer" and TableData.GetConfig(id, "BaseFashion", true)
+  if not row then return nil end
+  local ok, name = pcall(row.name)
+  if ok and type(name) == "string" and #name > 0 then return name end
+end
+
+function Passport.catalog(profile, now)
+  local duration = Passport.periodDays * 86400
+  local at = effective(profile, now)
+  -- A save without a snapshot still has an automatic phase. Mark that row as
+  -- current and use its schedule so the picker matches GetBattlePassInfoRsp.
+  local config, _, activeFinish, active = phase(profile, now)
+  local activeId = config and config.id or nil
+  local archive = profile.passportArchive or {}
+  local list = {}
+  for _, row in ipairs(allPhases()) do
+    local level, finish
+    if row.id == activeId then
+      finish = activeFinish
+      if active then level = active.level end
+    else
+      local state = archive[tostring(row.id)]
+      if state and alive(state, at, duration) and state.id == row.id then
+        level, finish = state.level, state.start + duration
+      end
+    end
+    list[#list+1] = {id=row.id, name=fashionName(row.fashion_id and row.fashion_id[1]) or ("期号 " .. row.id),
+      active=row.id == activeId, level=level, finish=finish}
+  end
+  return list
+end
+
+-- Switching never resets progress: the current snapshot moves into the archive
+-- and the target either comes back from it or starts at today's 05:00.
+function Passport.select(draft, phaseId, now)
+  if not unlocked(draft) then return nil, "PASSPORT_LOCKED" end
+  if not phaseById(phaseId) then return nil, "INVALID_PASSPORT_PHASE" end
+  local at = effective(draft, now)
+  local duration = Passport.periodDays * 86400
+  local active = draft.passport
+  if active and active.id == phaseId and alive(active, at, duration) then
+    current(draft, now, true)
+    return {phaseId=phaseId}
+  end
+  local archive = draft.passportArchive
+  if archive then
+    for key, saved in pairs(archive) do
+      if not alive(saved, at, duration) then archive[key] = nil end
+    end
+  end
+  if active and alive(active, at, duration) then
+    archive = archive or {}
+    archive[tostring(active.id)] = active
+  end
+  local key = tostring(phaseId)
+  local restored = archive and archive[key]
+  if restored and restored.id == phaseId and alive(restored, at, duration) then
+    archive[key] = nil
+    draft.passport = restored
+  else
+    if archive then archive[key] = nil end
+    draft.passport = {schema=1, id=phaseId, start=clock:start("day", at), tier=0, level=0,
+      exp=0, free=0, paid=0, week=clock:start("week", at), weekExp=0, tasks={}}
+  end
+  if archive and next(archive) == nil then archive = nil end
+  draft.passportArchive = archive
+  current(draft, now, true)
+  return {phaseId=phaseId}
+end
+
+-- After a manual switch the client still holds the previous phase in
+-- PassportData and ShopData. Close the passport windows without the expiry
+-- warning, then replay both reads so banner, products and red dots follow.
+function Passport.announce(replies, now, push)
+  if WinResConfig and UIMgr and UIMgr.IsWindowOpen then
+    for _, name in ipairs({"PassportLevelUpTipsWindow", "PassportBuyLevelWindow", "PassportBuyWindow", "PassportWindow"}) do
+      local entry = WinResConfig[name]
+      if entry and UIMgr:IsWindowOpen(entry.name) then UIMgr:CloseWindow(entry.name) end
+    end
+  end
+  if not (push and replies) then return end
+  if replies.GetBattlePassInfoReq and PassportData then
+    local ok, response = pcall(replies.GetBattlePassInfoReq, {}, {now=now})
+    if ok and response then
+      push("GetBattlePassInfoRsp", response)
+      if response.info and response.info[1] then
+        PassportData.info = response.info[1]
+        PassportData.tabIndex = 0
+        PassportData.index = 0
+      end
+    end
+  end
+  if replies.GetAllRecommendImgReq and ShopData then
+    local ok, response = pcall(replies.GetAllRecommendImgReq, {}, {now=now})
+    if ok and response then push("GetAllRecommendImgRsp", response) end
+  end
 end
 
 local function tasks(state, config, now, visit)
@@ -332,6 +497,9 @@ end
 
 function Passport.bind(replies, profile, write, codec, shared)
   clock = shared.clock
+  -- The shop overlay reads the latest slot through this reference. Rebinding
+  -- after every commit keeps it on the same table the handlers use.
+  Passport.profile = profile
   replies.GetBattlePassInfoReq = function(_, context)
     if not unlocked(profile) then return {info=codec.array()} end
     local now = effective(profile, context and context.now or clock:now())
@@ -340,6 +508,12 @@ function Passport.bind(replies, profile, write, codec, shared)
     if event then result[2] = info(profile, now, codec, shared, event.id) end
     return {info=result}
   end
+
+  -- Pure local request: the picker reaches it through shared.localRequest,
+  -- so no wire command or protobuf field is added to the original protocol.
+  write("PassportSelectPhase", function(draft, request, _, _, now)
+    return Passport.select(draft, request.phaseId, now)
+  end)
 
   write("BattlePassTaskRewardReq", function(draft, request, _, _, now)
     if not unlocked(draft) then return nil, "PASSPORT_LOCKED" end
